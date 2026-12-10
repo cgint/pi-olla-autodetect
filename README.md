@@ -46,7 +46,18 @@ Then run `/reload`.
 
 ## How It Works
 
-At startup (and on `/reload`), the extension fetches exactly `{baseUrl}/models` and registers the returned public OpenAI model catalog via `pi.registerProvider()`. Each registered model uses generic Pi metadata, including a conservative `262,144`-token context-window fallback. The extension does not inspect gateway-private metadata or adapt requests for individual backends.
+At startup (and on `/reload`), the extension fetches `{baseUrl}/models` and registers the returned public OpenAI model catalog via `pi.registerProvider()`. It then fetches `{baseUrl}/models/status` to learn which reasoning levels each model accepts. Each registered model uses generic Pi metadata, including a conservative `262,144`-token context-window fallback. The extension does not adapt requests for individual backends.
+
+## Thinking levels
+
+`reasoning_levels` from `{baseUrl}/models/status` is mapped to Pi thinking levels:
+
+- Levels the gateway accepts are sent through unchanged (`low`, `medium`, `high`, `xhigh`)
+- Levels it does not accept are set to `null`, which hides them from Pi's thinking selector
+- `off` uses the gateway's `off` value, or `none` when the gateway does not name one
+- Models that only report `off`/`on` expose `low` as `on`
+
+The status endpoint is optional. If it is missing, returns an error, or times out, every model keeps the previous generic metadata and nothing else changes.
 
 ## Configuration
 
@@ -84,6 +95,7 @@ Run `/reload` in Pi to re-fetch the public model catalogue from the gateway.
 
 - pi >= 0.74.0
 - A reachable OpenAI-compatible gateway with a public `/v1/models` endpoint
+- Optional: a `/v1/models/status` endpoint for per-model thinking levels
 
 ## License
 
