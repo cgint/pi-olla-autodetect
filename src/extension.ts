@@ -20,6 +20,13 @@ export interface OllaModel {
   owned_by: string;
 }
 
+export interface OllaModelStatus {
+  id: string;
+  model_alias?: string | null;
+  model_context_length?: number | null;
+  max_tokens?: number | null;
+}
+
 type RegisteredModel = {
   id: string;
   name: string;
@@ -65,6 +72,20 @@ function requestHeaders(apiKey?: string): Record<string, string> {
   return headers;
 }
 
+export async function fetchModelStatus(v1Url: string, apiKey?: string): Promise<OllaModelStatus[]> {
+  const url = `${v1Url}/models/status`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2_000);
+  try {
+    const response = await fetch(url, { signal: controller.signal, headers: requestHeaders(apiKey) });
+    if (!response.ok) throw new Error(`Gateway status endpoint returned ${response.status}: ${response.statusText}`);
+    const body = (await response.json()) as { models?: OllaModelStatus[] };
+    return body.models ?? [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function discoverModels(v1Url: string, apiKey?: string): Promise<OllaModel[]> {
   const url = `${v1Url}/models`;
   const controller = new AbortController();
@@ -80,17 +101,21 @@ export async function discoverModels(v1Url: string, apiKey?: string): Promise<Ol
 }
 
 /** Build generic Pi model registrations from the gateway's public OpenAI catalog. */
-export function buildRegisteredModels(models: OllaModel[]): RegisteredModel[] {
-  return models.map((model) => ({
-    id: model.id,
-    name: model.id,
-    reasoning: true,
-    thinkingLevelMap: { off: "none" },
-    input: ["text", "image"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: DEFAULT_CONTEXT_WINDOW,
-    maxTokens: 32_768,
-  }));
+export function buildRegisteredModels(models: OllaModel[], statuses: OllaModelStatus[] = []): RegisteredModel[] {
+  const statusByAlias = new Map(statuses.map((status) => [status.model_alias ?? status.id, status]));
+  return models.map((model) => {
+    const status = statusByAlias.get(model.id);
+    return {
+      id: model.id,
+      name: model.id,
+      reasoning: true,
+      thinkingLevelMap: { off: "none" },
+      input: ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: status?.model_context_length ?? DEFAULT_CONTEXT_WINDOW,
+      maxTokens: status?.max_tokens ?? 32_768,
+    };
+  });
 }
 
 export default async function (pi: ExtensionAPI) {
@@ -99,6 +124,7 @@ export default async function (pi: ExtensionAPI) {
   const providerName = resolveProviderName(settings);
   const apiKey = resolveApiKey(settings);
   let models: OllaModel[] = [];
+  let statuses: OllaModelStatus[] = [];
 
   try {
     console.log(`[olla] Discovering models from ${v1Url}...`);
@@ -108,11 +134,18 @@ export default async function (pi: ExtensionAPI) {
     console.warn(`[olla] Model discovery failed: ${detail}. Gateway models unavailable. Configure with OLLA_BASE_URL or ~/.pi/olla/settings.json.`);
   }
 
+  try {
+    statuses = await fetchModelStatus(v1Url, apiKey);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.warn(`[olla] Model status request failed: ${detail}. Registering models with the default context window.`);
+  }
+
   pi.registerProvider(providerName, {
     name: "Olla Gateway",
     baseUrl: v1Url,
     api: "openai-completions",
     apiKey,
-    models: buildRegisteredModels(models),
+    models: buildRegisteredModels(models, statuses),
   });
 }
