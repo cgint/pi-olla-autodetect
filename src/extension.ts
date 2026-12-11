@@ -6,6 +6,7 @@ import { join } from "node:path";
 const PI_DIR = join(homedir(), ".pi");
 const SETTINGS_FILE = join(PI_DIR, "olla", "settings.json");
 export const DEFAULT_CONTEXT_WINDOW = 262_144;
+export const DEFAULT_MAX_TOKEN = 32_768;
 
 interface OllaSettings {
   baseUrl?: string;
@@ -149,7 +150,7 @@ export function buildRegisteredModels(models: OllaModel[], statusModels: OllaMod
       input: ["text", "image"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: status?.model_context_length ?? DEFAULT_CONTEXT_WINDOW,
-      maxTokens: status?.max_tokens ?? 32_768,
+      maxTokens: status?.max_tokens ?? DEFAULT_MAX_TOKEN,
     };
   });
 }
